@@ -41,7 +41,7 @@ interface Context {
 function background(): Context;
 ```
 
-Returns the root Context, the same one on every call. In a page it is cancelled when the page goes away, on `pagehide`, and otherwise never. Importing the package listens to nothing: the first call does.
+Returns the root Context, the same one on every call. In a page it is cancelled when the page goes away, on `pagehide`, and otherwise never: not when the browser keeps the page to show again on Back. Importing the package listens to nothing: the first call does.
 
 ### function watchPromise
 

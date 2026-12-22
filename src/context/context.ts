@@ -108,8 +108,9 @@ let root: Context | undefined;
 
 /**
  * Returns the root Context, the same one on every call. In a page it is
- * cancelled when the page goes away, on `pagehide`, and otherwise never. The
- * page is listened to from the first call, not from the import.
+ * cancelled when the page goes away, on `pagehide`, and otherwise never: not
+ * when the browser keeps the page to show again on Back. The page is listened
+ * to from the first call, not from the import.
  */
 export function background(): Context {
 	return root ??= newRoot();
@@ -121,11 +122,11 @@ function newRoot(): Context {
 	if (typeof window !== "undefined" && typeof globalThis.addEventListener === "function") {
 		// Not beforeunload, which also fires when the page then stays: for a
 		// download, a mailto: link, or a user who chooses not to leave.
-		globalThis.addEventListener(
-			"pagehide",
-			() => context.cancel(new Error("Page hidden")),
-			{ once: true },
-		);
+		globalThis.addEventListener("pagehide", (event) => {
+			// The browser may keep the page, and show it again on Back as it was.
+			if ((event as PageTransitionEvent).persisted) return;
+			context.cancel(new Error("Page hidden"));
+		});
 	}
 	return context;
 }

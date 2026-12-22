@@ -8,6 +8,8 @@ The format is based on "Keep a Changelog" and this project adheres to Semantic V
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-22
+
 ### Added
 
 - **CI/release automation**: Required-changelog workflow (enforces CHANGELOG.md updates on non-trivial PRs, with a `no-changelog` label escape hatch) and a tag-driven Release workflow (`deno publish` to JSR + GitHub Release on `v*` tags).
@@ -15,7 +17,7 @@ The format is based on "Keep a Changelog" and this project adheres to Semantic V
 
 ### Changed
 
-- **`context.background`**: Listens to the page from its first call rather than from the import, so no module has side effects. It listens to `pagehide` alone. `beforeunload` cancelled it for good even when the page stayed, as after a download, a `mailto:` link or a declined "leave this page?", and `unload` came only after `pagehide`. The error is always `Page hidden`.
+- **`context.background`**: Listens to the page from its first call rather than from the import, so no module has side effects. It listens to `pagehide` alone. `beforeunload` cancelled it for good even when the page stayed, as after a download, a `mailto:` link or a declined "leave this page?", and `unload` came only after `pagehide`. A page the browser keeps to show again on Back is not cancelled either. The error is always `Page hidden`.
 - **`channel`**: Waiting operations are served without the `isActive` checks that `select` passed through `send` and `receive`.
 
 ### Removed

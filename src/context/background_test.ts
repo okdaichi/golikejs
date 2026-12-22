@@ -35,6 +35,17 @@ Deno.test("background - outlives a beforeunload, after which the page may stay",
 	});
 });
 
+Deno.test("background - outlives a pagehide after which Back may show the page again", async () => {
+	await inPage(() => import("./context.ts?persisted"), ({ background }) => {
+		const root = background();
+		globalThis.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
+		assertEquals(root.err(), undefined);
+
+		globalThis.dispatchEvent(new Event("pagehide"));
+		assertEquals(root.err()?.message, "Page hidden");
+	});
+});
+
 Deno.test("background - listens to the page from the first call, not the import", async () => {
 	await inPage(() => import("./context.ts?lazy"), ({ background }) => {
 		globalThis.dispatchEvent(new Event("pagehide"));

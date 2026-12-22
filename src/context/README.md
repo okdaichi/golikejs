@@ -41,7 +41,7 @@ interface Context {
 function background(): Context;
 ```
 
-Returns a background/root Context that never times out on its own.
+Returns the root Context, the same one on every call. In a page it is cancelled when the page goes away, on `pagehide`, and otherwise never: not when the browser keeps the page to show again on Back. Importing the package listens to nothing: the first call does.
 
 ### function watchPromise
 
@@ -58,14 +58,6 @@ function watchSignal(parent: Context, signal: AbortSignal): Context;
 ```
 
 Returns a Context derived from parent which will be cancelled when the signal aborts.
-
-### function withAbort
-
-```ts
-function withAbort(parent: Context): [Context, AbortController];
-```
-
-Returns a new child Context and an AbortController paired to it.
 
 ### function withCancel
 
@@ -112,14 +104,6 @@ constructor(message?: string)
 ```
 
 ## Functions
-
-### afterFunc
-
-```ts
-function afterFunc(parent: Context, fn: () => void | Promise<void>): () => boolean;
-```
-
-Returns a function that can be called to stop the execution of fn when the parent context finishes.
 
 ### toAbortSignal
 

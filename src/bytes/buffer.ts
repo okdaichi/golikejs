@@ -1,15 +1,8 @@
 import { EOFError } from "../io/error.ts";
-import { Reader } from "../io/reader.ts";
-import { Writer } from "../io/writer.ts";
+import type { Reader } from "../io/reader.ts";
+import type { Writer } from "../io/writer.ts";
 
-export const MinRead = 512;
-
-export class TooLargeError extends Error {
-	constructor(message = "bytes buffer: too large") {
-		super(message);
-		this.name = "TooLargeError";
-	}
-}
+const MinRead = 512;
 
 export class Buffer implements Reader, Writer {
 	#buf: Uint8Array;

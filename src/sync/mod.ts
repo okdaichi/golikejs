@@ -16,8 +16,9 @@
  *
  * Example
  * ```ts
- * import { sync } from "@okdaichi/golikejs";
- * const mu = new sync.Mutex();
+ * import { Mutex } from "@okdaichi/golikejs/sync";
+ *
+ * const mu = new Mutex();
  * await mu.lock();
  * try {
  *   // critical section

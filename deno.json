@@ -1,13 +1,17 @@
 {
   "$schema": "https://deno.land/x/deno/cli/schemas/config-file.v1.json",
   "name": "@okdaichi/golikejs",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "exports": {
     ".": "./src/mod.ts",
     "./sync": "./src/sync/mod.ts",
     "./context": "./src/context/mod.ts",
     "./bytes": "./src/bytes/mod.ts",
     "./io": "./src/io/mod.ts"
+  },
+  "publish": {
+    "include": ["src/", "README.md", "CHANGELOG.md", "LICENSE", "deno.json"],
+    "exclude": ["src/**/*_test.ts", "src/**/*_bench.ts"]
   },
   "imports": {
     "@std/assert": "jsr:@std/assert"
@@ -43,7 +47,7 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
-    "verbatimModuleSyntax": false
+    "verbatimModuleSyntax": true
   },
   "exclude": [
   ]

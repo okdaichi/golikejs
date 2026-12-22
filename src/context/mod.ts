@@ -7,19 +7,17 @@
  * AbortController/AbortSignal-based APIs, or watch promises and signals.
  *
  * Exported highlights:
- * - {@link background} - a background/root Context that never times out on its own
+ * - {@link background} - the root Context, cancelled only when the page goes away
  * - {@link withCancel}, {@link withCancelCause} - create cancellable child contexts
  * - {@link withTimeout} - create a child context that cancels after a timeout
- * - {@link withAbort} - bridge between Context and AbortController
  * - {@link watchSignal}, {@link watchPromise} - observe external signals/promises
  * - {@link toAbortSignal} - convert a Context to an AbortSignal
  *
  * Example
  * ```ts
- * import { context } from "@okdaichi/golikejs";
+ * import { background, withTimeout } from "@okdaichi/golikejs/context";
  *
- * const ctx = context.background();
- * const child = context.withTimeout(ctx, 5000);
+ * const child = withTimeout(background(), 5000);
  * // use `child` in async work; it will cancel after 5s or when parent cancels
  * ```
  *

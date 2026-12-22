@@ -196,10 +196,11 @@ golikejs/
 │   │   ├── mutex.ts
 │   │   └── ...
 │   ├── context/      # Context handling
-│   ├── bytes/        # Byte manipulation utilities
+│   ├── bytes/        # Byte buffer
 │   ├── io/           # I/O interfaces
 │   └── ...
-├── deno.json         # Deno configuration
+├── deno.json         # Deno configuration, and the JSR package
+├── package.json      # The git package for udone apps; keep its exports as in deno.json
 ├── README.md         # Project documentation
 ├── CHANGELOG.md      # Version history
 └── LICENSE           # License information

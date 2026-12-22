@@ -10,10 +10,11 @@ It aims to provide practical API compatibility with Go’s standard library and 
 
 ## Packages
 
+- **[Channel](./src/channel.ts)** — Buffered and unbuffered channels, `for await` over them, and `select`.
 - **[sync](./src/sync/)** — Synchronization primitives for concurrent programs.
 - **[context](./src/context/)** — Context utilities for cancellation and timeouts.
-- **[bytes](./src/bytes/)** — Byte-slice helpers and buffer utilities.
-- **[io](./src/io/)** — I/O primitives and small helpers.
+- **[bytes](./src/bytes/)** — An in-memory byte buffer.
+- **[io](./src/io/)** — The reader and writer interfaces.
 
 ## Installation
 
@@ -25,11 +26,26 @@ It aims to provide practical API compatibility with Go’s standard library and 
 | Bun | `bunx jsr add @okdaichi/golikejs` |
 | yarn | `yarn add jsr:@okdaichi/golikejs` |
 | vlt | `vlt install jsr:@okdaichi/golikejs` |
+| udone | `"github.com/okdaichi/golikejs": "git:^0.11.0"` in `dependencies` of `package.json` |
+
+In an app built with [udone](https://udone.dev), which installs from this repository, the import is `github.com/okdaichi/golikejs`, or `github.com/okdaichi/golikejs/sync`. Elsewhere it is `@okdaichi/golikejs`.
 
 ### Quick Start
 
 ```ts
-import { Mutex } from 'jsr:@okdaichi/golikejs/sync';
+import { Channel } from "@okdaichi/golikejs";
+
+const ch = new Channel<number>();
+const done = (async () => {
+  for await (const n of ch) console.log(n);
+})();
+await ch.send(1);
+ch.close();
+await done;
+```
+
+```ts
+import { Mutex } from "@okdaichi/golikejs/sync";
 
 const m = new Mutex();
 await m.lock();

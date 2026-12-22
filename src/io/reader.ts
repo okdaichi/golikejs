@@ -1,5 +1,3 @@
-import { Closer } from "./closer.ts";
-
 /**
  * Reader is the interface that wraps the basic Read method.
  * Read reads up to len(p) bytes into p.
@@ -11,19 +9,3 @@ import { Closer } from "./closer.ts";
 export interface Reader {
 	read(p: Uint8Array): Promise<[number, Error | undefined]>;
 }
-
-/**
- * ReaderFrom is implemented by types that can read data from r until EOF and
- * append it to themselves. The method returns the number of bytes read and an
- * optional error.
- */
-export interface ReaderFrom {
-	readFrom(r: Reader): Promise<[number, Error | undefined]>;
-}
-
-/**
- * ReadCloser is the interface that groups the basic Read and Close methods.
- */
-export interface ReadCloser extends Reader, Closer {}
-
-export type { Closer };

@@ -1,12 +1,10 @@
 import { assert, assertEquals, assertThrows } from "@std/assert";
 import {
-	afterFunc,
 	background,
 	ContextCancelledError,
 	ContextTimeoutError,
 	watchPromise,
 	watchSignal,
-	withAbort,
 	withCancel,
 	withCancelCause,
 	withTimeout,
@@ -339,89 +337,4 @@ Deno.test("ContextTimeoutError - should be an instance of Error", () => {
 Deno.test("ContextTimeoutError - should have the correct message", () => {
 	const err = new ContextTimeoutError("Context timeout");
 	assertEquals(err.message, "Context timeout");
-});
-
-// withAbort tests
-Deno.test("withAbort - aborting controller cancels context", async () => {
-	const parentCtx = background();
-	const [ctx, controller] = withAbort(parentCtx);
-
-	let done = false;
-	ctx.done().then(() => {
-		done = true;
-	});
-
-	controller.abort(new Error("Aborted"));
-
-	await new Promise((resolve) => setTimeout(resolve, 10));
-
-	assertEquals(done, true);
-	assert(ctx.err() instanceof Error);
-});
-
-Deno.test("withAbort - cancelling context aborts controller", async () => {
-	const [parentCtx, cancelParent] = withCancel(background());
-	const [ctx, controller] = withAbort(parentCtx);
-
-	assertEquals(controller.signal.aborted, false);
-
-	cancelParent();
-
-	await new Promise((resolve) => setTimeout(resolve, 50));
-
-	assertEquals(controller.signal.aborted, true);
-});
-
-// afterFunc tests
-Deno.test("afterFunc - should execute callback when context is cancelled", async () => {
-	const [ctx, cancel] = withCancel(background());
-
-	let callbackExecuted = false;
-	afterFunc(ctx, () => {
-		callbackExecuted = true;
-	});
-
-	cancel();
-
-	await new Promise((resolve) => setTimeout(resolve, 10));
-
-	assertEquals(callbackExecuted, true);
-});
-
-Deno.test("afterFunc - should return true when stop is called before execution", async () => {
-	const [ctx, cancel] = withCancel(background());
-
-	let callbackExecuted = false;
-	const stop = afterFunc(ctx, async () => {
-		await new Promise((r) => setTimeout(r, 10));
-		callbackExecuted = true;
-	});
-
-	cancel();
-
-	// Stop the callback before it executes
-	const stopped = stop();
-
-	await new Promise((resolve) => setTimeout(resolve, 50));
-
-	assertEquals(stopped, true);
-	assertEquals(callbackExecuted, false);
-});
-
-Deno.test("afterFunc - should return false when stop is called after execution", async () => {
-	const [ctx, cancel] = withCancel(background());
-
-	let callbackExecuted = false;
-	const stop = afterFunc(ctx, () => {
-		callbackExecuted = true;
-	});
-
-	cancel();
-
-	await new Promise((resolve) => setTimeout(resolve, 10));
-
-	const stopped = stop();
-
-	assertEquals(stopped, false);
-	assertEquals(callbackExecuted, true);
 });

@@ -1,33 +1,23 @@
 /**
- * This module provides various functionalities for building Go-like applications in JavaScript/TypeScript.
+ * Go-style channels for async code.
  *
- * This module contains sub-modules for:
- * - {@link sync} Synchronous programming utilities
- * - {@link context}Context management
- * - {@link bytes} Bytes manipulation
- * - {@link io} Input/Output operations
+ * The other packages are entry points of their own:
+ * - `./context`: cancellation passed from callers to callees
+ * - `./sync`: mutexes, condition variables, wait groups
+ * - `./bytes`: an in-memory byte buffer
+ * - `./io`: the reader and writer interfaces
  *
- * ### Example
+ * @example
  * ```ts
- * import {
- *     defer,
- *     Channel,
- *     Slice,
- *     context,
- *     sync,
- *     bytes,
- *     io,
- * } from "@okdaichi/golikejs";
+ * import { Channel } from "@okdaichi/golikejs";
  *
+ * const ch = new Channel<number>(1);
+ * await ch.send(42);
+ * ch.close();
+ * for await (const value of ch) console.log(value);
  * ```
  *
- * @module @okdaichi/golikejs
+ * @module
  */
 
-export * from "./slice.ts";
-export * from "./defer.ts";
 export * from "./channel.ts";
-export * as sync from "./sync/mod.ts";
-export * as context from "./context/mod.ts";
-export * as bytes from "./bytes/mod.ts";
-export * as io from "./io/mod.ts";

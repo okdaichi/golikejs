@@ -1,13 +1,11 @@
 import { assert, assertEquals } from "@std/assert";
 import {
-	afterFunc,
 	background,
 	ContextCancelledError,
 	ContextTimeoutError,
 	toAbortSignal,
 	watchPromise,
 	watchSignal,
-	withAbort,
 	withCancel,
 	withCancelCause,
 	withTimeout,
@@ -60,15 +58,6 @@ Deno.test("context package - watchSignal cancels when signal aborted", async () 
 	assertEquals(done, true);
 });
 
-Deno.test("context package - withAbort abort/abort-controller synchronization", async () => {
-	const [ctx, ac] = withAbort(background());
-	let done = false;
-	ctx.done().then(() => (done = true));
-	ac.abort(new Error("abort"));
-	await new Promise((r) => setTimeout(r, 10));
-	assertEquals(done, true);
-});
-
 Deno.test("context package - toAbortSignal returns AbortSignal that aborts when ctx done", async () => {
 	const [ctx, cancel] = withCancel(background());
 	const signal = toAbortSignal(ctx);
@@ -77,17 +66,6 @@ Deno.test("context package - toAbortSignal returns AbortSignal that aborts when 
 	cancel();
 	await new Promise((r) => setTimeout(r, 10));
 	assertEquals(aborted, true);
-});
-
-Deno.test("context package - afterFunc executes callback on cancel", async () => {
-	const [ctx, cancel] = withCancel(background());
-	let ran = false;
-	afterFunc(ctx, () => {
-		ran = true;
-	});
-	cancel();
-	await new Promise((r) => setTimeout(r, 10));
-	assertEquals(ran, true);
 });
 
 Deno.test("context package - withCancelCause propagates custom cancellation error", async () => {

@@ -14,14 +14,6 @@ None
 
 ## Types
 
-### Closer
-
-```ts
-interface Closer {
-	close(): Promise<Error | undefined>;
-}
-```
-
 ### EOFError
 
 ```ts
@@ -38,40 +30,12 @@ interface Reader {
 }
 ```
 
-### ReaderFrom
-
-```ts
-interface ReaderFrom {
-	readFrom(r: Reader): Promise<[number, Error | undefined]>;
-}
-```
-
-### ReadCloser
-
-```ts
-interface ReadCloser extends Reader, Closer
-```
-
 ### Writer
 
 ```ts
 interface Writer {
 	write(p: Uint8Array): Promise<[number, Error | undefined]>;
 }
-```
-
-### WriterTo
-
-```ts
-interface WriterTo {
-	writeTo(w: Writer): Promise<[number, Error | undefined]>;
-}
-```
-
-### WriteCloser
-
-```ts
-interface WriteCloser extends Writer, Closer
 ```
 
 ## Functions

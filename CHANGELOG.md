@@ -11,6 +11,32 @@ The format is based on "Keep a Changelog" and this project adheres to Semantic V
 ### Added
 
 - **CI/release automation**: Required-changelog workflow (enforces CHANGELOG.md updates on non-trivial PRs, with a `no-changelog` label escape hatch) and a tag-driven Release workflow (`deno publish` to JSR + GitHub Release on `v*` tags).
+- **Git package**: `package.json` makes the repository installable in [udone](https://udone.dev) apps as `"github.com/okdaichi/golikejs": "git:^0.11.0"`, with the same entry points as on JSR. JSR publishing is unchanged, apart from leaving out tests, benchmarks and repository files.
+
+### Changed
+
+- **`context.background`**: Listens to the page from its first call rather than from the import, so no module has side effects. It listens to `pagehide` alone. `beforeunload` cancelled it for good even when the page stayed, as after a download, a `mailto:` link or a declined "leave this page?", and `unload` came only after `pagehide`. The error is always `Page hidden`.
+- **`channel`**: Waiting operations are served without the `isActive` checks that `select` passed through `send` and `receive`.
+
+### Removed
+
+- **BREAKING:** the namespaces `sync`, `context`, `bytes` and `io` of the main entry point. Import from `@okdaichi/golikejs/sync` and so on, or `import * as sync from "@okdaichi/golikejs/sync"`.
+- **BREAKING: `Slice`, `make`, `append`** and the rest of `slice.ts`. Use arrays, and `subarray` of typed arrays, which shares memory as `Slice` did.
+- **BREAKING: `scope`** (`defer`). Use `try`/`finally`, or `using` with a `DisposableStack`.
+- **BREAKING: `bytes` functions** for searching, splitting, trimming and transforming, `MinRead` and `TooLargeError`. `Buffer` stays. Decode to a string for text; `Uint8Array` has `indexOf`, `subarray`, `slice` and `set` for bytes.
+- **BREAKING: `io.ReaderFrom`, `WriterTo`, `Closer`, `ReadCloser` and `WriteCloser`**. `Reader`, `Writer` and `EOFError` stay.
+- **BREAKING: `context.withAbort`**. Use `withCancelCause`, and `toAbortSignal` for the signal.
+- **BREAKING: `context.afterFunc`**. Use `ctx.done().then(fn)`.
+- **BREAKING: `Channel.hasData`, `Channel.canSend` and the `isActive` option** of `send` and `receive`, which were for `select` only. Use `tryReceive` and `trySend`.
+
+### Fixed
+
+- **`select`**: A second value sent before the waiting `select` resumed was taken from its sender and lost. Now only the first case served takes a value.
+- **`select`**: A closed channel is ready to receive from, as in Go, so a default case no longer hides that it closed.
+- **`select`**: Sending on a closed channel rejects. It resolved with no action run.
+- **`select`**: An error thrown by the action of a case that waited rejects, as one of a ready case did. It was swallowed.
+- **`channel`**: `send` and `receive` remove their listener from the signal once done. A signal that outlived many of them kept every listener.
+- **JSR types**: `Channel` has `[Symbol.asyncIterator]` again for npm-style installs. JSR left computed members out of the types it generated until about September 2026, and does not generate those of a published version anew, so this takes a new release.
 
 ## [0.10.0] - 2026-07-06
 

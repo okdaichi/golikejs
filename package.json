@@ -1,0 +1,12 @@
+{
+  "name": "github.com/okdaichi/golikejs",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/mod.ts",
+    "./sync": "./src/sync/mod.ts",
+    "./context": "./src/context/mod.ts",
+    "./bytes": "./src/bytes/mod.ts",
+    "./io": "./src/io/mod.ts"
+  }
+}

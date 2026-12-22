@@ -104,24 +104,30 @@ class DefaultContext implements Context {
 	}
 }
 
-const backgroundContext: Context = (() => {
+let root: Context | undefined;
+
+/**
+ * Returns the root Context, the same one on every call. In a page it is
+ * cancelled when the page goes away, on `pagehide`, and otherwise never. The
+ * page is listened to from the first call, not from the import.
+ */
+export function background(): Context {
+	return root ??= newRoot();
+}
+
+function newRoot(): Context {
 	const context = new DefaultContext();
-	// Guard for SSR / non-browser environments
+	// A server or a worker has no page to go away.
 	if (typeof window !== "undefined" && typeof globalThis.addEventListener === "function") {
-		const handlePageTermination = (eventType: string) => {
-			context.cancel(new Error(`Page ${eventType}`));
-		};
-		const once = { once: true } as const;
-		globalThis.addEventListener("beforeunload", () => handlePageTermination("unloading"), once);
-		globalThis.addEventListener("unload", () => handlePageTermination("unloaded"), once);
-		globalThis.addEventListener("pagehide", () => handlePageTermination("hidden"), once);
+		// Not beforeunload, which also fires when the page then stays: for a
+		// download, a mailto: link, or a user who chooses not to leave.
+		globalThis.addEventListener(
+			"pagehide",
+			() => context.cancel(new Error("Page hidden")),
+			{ once: true },
+		);
 	}
 	return context;
-})();
-
-// Public API functions
-export function background(): Context {
-	return backgroundContext;
 }
 
 /**
@@ -149,48 +155,6 @@ export function watchSignal(parent: Context, signal: AbortSignal): Context {
 		context.done().finally(() => signal.removeEventListener("abort", onAbort));
 	}
 	return context;
-}
-
-// (No backwards-compatible aliases — package is not yet published.)
-
-/**
- * Go-style helper: returns a new child Context and an AbortController paired to it.
- * - Aborting the returned controller will cancel the Context (with controller.reason if provided).
- * - Cancelling the Context will abort the controller's signal (with the context's error as reason when possible).
- * This provides a two-way bridge between AbortController-based APIs and this Context implementation,
- * and follows the Go idiom where a create function returns both the derived Context and a cancel handle.
- */
-export function withAbort(parent: Context): [Context, AbortController] {
-	const context = new DefaultContext(parent);
-	const ac = new AbortController();
-
-	const onAbort = () => {
-		context.cancel(
-			(ac.signal as any).reason instanceof Error
-				? (ac.signal as any).reason as Error
-				: new ContextCancelledError(),
-		);
-	};
-
-	if (ac.signal.aborted) {
-		onAbort();
-	} else {
-		ac.signal.addEventListener("abort", onAbort, { once: true });
-		context.done().finally(() => ac.signal.removeEventListener("abort", onAbort));
-	}
-
-	// Ensure context cancellation aborts the controller (two-way sync)
-	context.done().then(() => {
-		const err = context.err();
-		try {
-			// Modern AbortController supports a reason argument; try to pass the error.
-			(ac as any).abort(err);
-		} catch {
-			ac.abort();
-		}
-	});
-
-	return [context, ac];
 }
 
 export function withCancel(parent: Context): [Context, CancelFunc] {
@@ -224,53 +188,6 @@ export function watchPromise<T>(parent: Context, promise: Promise<T>): Context {
 	return context;
 }
 
-class AfterFuncContext extends DefaultContext {
-	#fn?: () => void | Promise<void>;
-	#executed = false;
-
-	constructor(parent: Context, fn: () => void | Promise<void>) {
-		super(parent);
-		this.#fn = fn;
-
-		// When the parent context finishes, execute the function
-		parent.done().then(() => {
-			this.#executeFunc();
-		});
-	}
-
-	#executeFunc(): void {
-		if (this.#executed || this.#fn === undefined) {
-			return;
-		}
-		this.#executed = true;
-		const fn = this.#fn;
-		this.#fn = undefined;
-
-		// Execute the function without awaiting (fire-and-forget)
-		// to match Go's behavior of running in a separate goroutine
-		const result = fn();
-		if (result instanceof Promise) {
-			result.catch(() => {
-				// Silently ignore errors during execution
-			});
-		}
-	}
-
-	stop(): boolean {
-		if (this.#executed || this.#fn === undefined) {
-			return false;
-		}
-		this.#executed = true;
-		this.#fn = undefined;
-		return true;
-	}
-}
-
-export function afterFunc(parent: Context, fn: () => void | Promise<void>): () => boolean {
-	const ctx = new AfterFuncContext(parent, fn);
-
-	return () => ctx.stop();
-}
 /**
  * Convert a Context into an AbortSignal for integration with fetch / Web APIs.
  */

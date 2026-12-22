@@ -9,10 +9,11 @@ golikejs は、Go で馴染みのある設計を JavaScript / TypeScript でそ�
 
 ## パッケージ
 
+- **[Channel](./src/channel.ts)** — バッファあり・なしのチャネル、`for await` による受信、`select`
 - **[sync](./src/sync/)** — 排他制御処理、待ち合わせ、条件変数などの同期プリミティブ
 - **[context](./src/context/)** — キャンセルやタイムアウトを伝播するコンテキスト
-- **[bytes](./src/bytes/)** — バッファおよびバイト操作のためのユーティリティ
-- **[io](./src/io/)** — 読み込み、書き込み操作のための実装とインターフェース
+- **[bytes](./src/bytes/)** — メモリ上のバイトバッファ
+- **[io](./src/io/)** — 読み込み、書き込み操作のためのインターフェース
 
 ## インストール
 
@@ -24,11 +25,14 @@ golikejs は、Go で馴染みのある設計を JavaScript / TypeScript でそ�
 | Bun | `bunx jsr add @okdaichi/golikejs` |
 | yarn | `yarn add jsr:@okdaichi/golikejs` |
 | vlt | `vlt install jsr:@okdaichi/golikejs` |
+| udone | `"github.com/okdaichi/golikejs": "git:^0.11.0"` in `dependencies` of `package.json` |
+
+[udone](https://udone.dev) のアプリではこのリポジトリから直接インストールし、`github.com/okdaichi/golikejs` や `github.com/okdaichi/golikejs/sync` としてインポートします。それ以外では `@okdaichi/golikejs` です。
 
 ### クイックスタート
 
 ```ts
-import { Mutex } from 'jsr:@okdaichi/golikejs/sync';
+import { Mutex } from "@okdaichi/golikejs/sync";
 
 const m = new Mutex();
 await m.lock();

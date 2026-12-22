@@ -1,3 +1,30 @@
+type Received<T> = [T, true] | [undefined, false];
+
+/** Takes the value, or the channel's close, that a waiting receive gets. */
+type Receiver<T> = (received: Received<T>) => void;
+
+interface Sender<T> {
+	readonly value: T;
+	/** Reports that the value was taken, or with an error that it never will be. */
+	settle(error?: Error): void;
+}
+
+/** Adds waiter to queue, and returns the function that takes it out again. */
+function enqueue<W>(queue: W[], waiter: W): () => void {
+	queue.push(waiter);
+	return () => {
+		const at = queue.indexOf(waiter);
+		if (at !== -1) queue.splice(at, 1);
+	};
+}
+
+// What select needs of a channel and its users do not. The class sets them, as
+// only it can read its private fields.
+let canReceive: (channel: Channel<any>) => boolean;
+let canSend: (channel: Channel<any>) => boolean;
+let awaitValue: <T>(channel: Channel<T>, receiver: Receiver<T>) => () => void;
+let awaitReceiver: <T>(channel: Channel<T>, sender: Sender<T>) => () => void;
+
 /**
  * Channel provides Go-style channels for communication between async operations.
  * It supports both unbuffered and buffered channels.
@@ -10,23 +37,25 @@
  * ```
  */
 export class Channel<T> implements AsyncIterable<T> {
-	// ring buffer storage when capacity > 0
-	#buffer: (T | undefined)[] | null = null;
-	#capacity: number;
-	#head = 0; // index of next read
-	#tail = 0; // index of next write
-	#count = 0; // number of items in buffer
+	readonly #capacity: number;
+	// A ring: the length values from head on, wrapping round. Shifting an array
+	// instead takes time in proportion to it once it is long.
+	readonly #buffer: (T | undefined)[];
+	#head = 0;
+	#length = 0;
+	// Only operations still waiting are in these: one that is aborted, or whose
+	// select chose another case, has left. So whoever is first can be served.
+	readonly #receivers: Receiver<T>[] = [];
+	readonly #senders: Sender<T>[] = [];
 	#closed = false;
-	#sendWaiters: Array<{
-		value: T;
-		resolve: () => void;
-		reject: (err: any) => void;
-		isActive?: () => boolean;
-	}> = [];
-	#receiveWaiters: Array<{
-		resolve: (value: [T, true] | [undefined, false]) => void;
-		isActive?: () => boolean;
-	}> = [];
+
+	static {
+		canReceive = (ch) => ch.#length > 0 || ch.#senders.length > 0 || ch.#closed;
+		// A send on a closed channel is ready to fail.
+		canSend = (ch) => ch.#receivers.length > 0 || ch.#length < ch.#capacity || ch.#closed;
+		awaitValue = (ch, receiver) => enqueue(ch.#receivers, receiver);
+		awaitReceiver = (ch, sender) => enqueue(ch.#senders, sender);
+	}
 
 	/**
 	 * Create a channel with the given capacity.
@@ -37,7 +66,7 @@ export class Channel<T> implements AsyncIterable<T> {
 			throw new Error("Channel: capacity must be non-negative");
 		}
 		this.#capacity = capacity;
-		if (capacity > 0) this.#buffer = new Array<T | undefined>(capacity);
+		this.#buffer = new Array<T | undefined>(capacity);
 	}
 
 	/**
@@ -82,10 +111,8 @@ export class Channel<T> implements AsyncIterable<T> {
 	async *[Symbol.asyncIterator](): AsyncIterator<T> {
 		while (true) {
 			const [value, ok] = await this.receive();
-			if (!ok) {
-				break;
-			}
-			yield value as T;
+			if (!ok) return;
+			yield value;
 		}
 	}
 
@@ -94,105 +121,55 @@ export class Channel<T> implements AsyncIterable<T> {
 	 * For unbuffered channels, this blocks until a receiver is ready.
 	 *
 	 * @param value The value to send
-	 * @param options Options including AbortSignal and internal isActive check
+	 * @param options signal gives up a send that still waits, which rejects with its reason
 	 */
-	async send(
-		value: T,
-		{ signal, isActive }: { signal?: AbortSignal; isActive?: () => boolean } = {},
-	): Promise<void> {
+	async send(value: T, options: { signal?: AbortSignal } = {}): Promise<void> {
+		const { signal } = options;
 		if (this.#closed) {
 			throw new Error("Channel: send on closed channel");
 		}
+		signal?.throwIfAborted();
+		if (this.trySend(value)) return;
 
-		if (signal?.aborted) {
-			throw signal.reason;
-		}
-
-		// If there's a waiting receiver, send directly
-		while (this.#receiveWaiters.length > 0) {
-			const waiter = this.#receiveWaiters.shift()!;
-			if (waiter.isActive && !waiter.isActive()) {
-				continue;
-			}
-			waiter.resolve([value, true]);
-			return;
-		}
-
-		// If buffered and buffer has space, add to buffer
-		if (this.#capacity > 0 && this.#count < this.#capacity) {
-			const buf = this.#buffer!;
-			buf[this.#tail] = value;
-			this.#tail = (this.#tail + 1) % this.#capacity;
-			this.#count++;
-			return;
-		}
-
-		// Otherwise, wait for a receiver
 		return new Promise<void>((resolve, reject) => {
-			const waiter = { value, resolve, reject, isActive };
-			this.#sendWaiters.push(waiter);
-
-			signal?.addEventListener("abort", () => {
-				const idx = this.#sendWaiters.indexOf(waiter);
-				if (idx !== -1) {
-					this.#sendWaiters.splice(idx, 1);
-					reject(signal.reason);
-				}
-			}, { once: true });
+			const leave = enqueue(this.#senders, {
+				value,
+				settle: (error) => {
+					signal?.removeEventListener("abort", onAbort);
+					if (error) reject(error);
+					else resolve();
+				},
+			});
+			const onAbort = () => {
+				leave();
+				reject(signal?.reason);
+			};
+			signal?.addEventListener("abort", onAbort, { once: true });
 		});
 	}
 
 	/**
 	 * Receive a value from the channel. Returns [value, true] if successful, or [undefined, false] if the channel is closed.
 	 *
-	 * @param options Options including AbortSignal and internal isActive check
+	 * @param options signal gives up a receive that still waits, which rejects with its reason
 	 */
 	async receive(
-		{ signal, isActive }: { signal?: AbortSignal; isActive?: () => boolean } = {},
+		options: { signal?: AbortSignal } = {},
 	): Promise<[T, true] | [undefined, false]> {
-		if (signal?.aborted) {
-			throw signal.reason;
-		}
+		const { signal } = options;
+		signal?.throwIfAborted();
+		if (canReceive(this)) return this.tryReceive();
 
-		// If buffer has values, take from ring buffer
-		if (this.#count > 0) {
-			const buf = this.#buffer!;
-			const value = buf[this.#head]!;
-			buf[this.#head] = undefined;
-			this.#head = (this.#head + 1) % this.#capacity;
-			this.#count--;
-			this.#processSendWaiters();
-			return [value, true];
-		}
-
-		// If there's a waiting sender, receive directly
-		while (this.#sendWaiters.length > 0) {
-			const waiter = this.#sendWaiters.shift()!;
-			if (waiter.isActive && !waiter.isActive()) {
-				continue;
-			}
-			const val = waiter.value;
-			waiter.resolve();
-			return [val, true];
-		}
-
-		// If channel is closed and no values, return closed signal
-		if (this.#closed) {
-			return [undefined, false];
-		}
-
-		// Otherwise, wait for a sender
-		return new Promise<[T, true] | [undefined, false]>((resolve, reject) => {
-			const waiter = { resolve, isActive };
-			this.#receiveWaiters.push(waiter);
-
-			signal?.addEventListener("abort", () => {
-				const idx = this.#receiveWaiters.indexOf(waiter);
-				if (idx !== -1) {
-					this.#receiveWaiters.splice(idx, 1);
-					reject(signal.reason);
-				}
-			}, { once: true });
+		return new Promise<Received<T>>((resolve, reject) => {
+			const leave = enqueue(this.#receivers, (received) => {
+				signal?.removeEventListener("abort", onAbort);
+				resolve(received);
+			});
+			const onAbort = () => {
+				leave();
+				reject(signal?.reason);
+			};
+			signal?.addEventListener("abort", onAbort, { once: true });
 		});
 	}
 
@@ -200,28 +177,16 @@ export class Channel<T> implements AsyncIterable<T> {
 	 * Close the channel. After closing, no more values can be sent.
 	 */
 	close(): void {
-		if (this.#closed) {
-			return;
-		}
-
 		this.#closed = true;
 
-		// Wake up all waiting senders with error
-		const waiters = this.#sendWaiters;
-		this.#sendWaiters = [];
-		for (const waiter of waiters) {
-			if (!waiter.isActive || waiter.isActive()) {
-				waiter.reject(new Error("Channel: closed while sending"));
-			}
+		// One by one, as settling a select's case takes its others out of the queues.
+		let sender: Sender<T> | undefined;
+		while ((sender = this.#senders.shift())) {
+			sender.settle(new Error("Channel: closed while sending"));
 		}
-
-		// Wake up all waiting receivers with closed signal
-		const receiveWaiters = this.#receiveWaiters;
-		this.#receiveWaiters = [];
-		for (const waiter of receiveWaiters) {
-			if (!waiter.isActive || waiter.isActive()) {
-				waiter.resolve([undefined, false]);
-			}
+		let receiver: Receiver<T> | undefined;
+		while ((receiver = this.#receivers.shift())) {
+			receiver([undefined, false]);
 		}
 	}
 
@@ -229,79 +194,56 @@ export class Channel<T> implements AsyncIterable<T> {
 	 * Try to receive a value without blocking. Returns [value, true] if successful, [undefined, false] if no value is available or channel is closed.
 	 */
 	tryReceive(): [T, true] | [undefined, false] {
-		if (this.#count > 0) {
-			const buf = this.#buffer!;
-			const value = buf[this.#head]!;
-			buf[this.#head] = undefined;
-			this.#head = (this.#head + 1) % this.#capacity;
-			this.#count--;
-			this.#processSendWaiters();
-			return [value, true];
+		if (this.#length === 0) {
+			const sender = this.#senders.shift();
+			if (!sender) return [undefined, false];
+			sender.settle();
+			return [sender.value, true];
 		}
 
-		while (this.#sendWaiters.length > 0) {
-			const waiter = this.#sendWaiters.shift()!;
-			if (waiter.isActive && !waiter.isActive()) {
-				continue;
-			}
-			const val = waiter.value;
-			waiter.resolve();
-			return [val, true];
-		}
+		// reason: a value is there, but may be undefined itself.
+		const value = this.#buffer[this.#head] as T;
+		this.#buffer[this.#head] = undefined;
+		this.#head = (this.#head + 1) % this.#capacity;
+		this.#length--;
 
-		return [undefined, false];
+		const sender = this.#senders.shift();
+		if (sender) {
+			this.#push(sender.value);
+			sender.settle();
+		}
+		return [value, true];
 	}
 
 	/**
 	 * Try to send a value without blocking. Returns true if successful.
 	 */
 	trySend(value: T): boolean {
-		if (this.#closed) {
-			return false;
-		}
+		if (this.#closed) return false;
 
-		// If there's a waiting receiver, send directly
-		while (this.#receiveWaiters.length > 0) {
-			const waiter = this.#receiveWaiters.shift()!;
-			if (waiter.isActive && !waiter.isActive()) {
-				continue;
-			}
-			waiter.resolve([value, true]);
+		const receiver = this.#receivers.shift();
+		if (receiver) {
+			receiver([value, true]);
 			return true;
 		}
-
-		// If buffered and buffer has space, add to ring buffer
-		if (this.#capacity > 0 && this.#count < this.#capacity) {
-			const buf = this.#buffer!;
-			buf[this.#tail] = value;
-			this.#tail = (this.#tail + 1) % this.#capacity;
-			this.#count++;
+		if (this.#length < this.#capacity) {
+			this.#push(value);
 			return true;
 		}
-
 		return false;
 	}
 
-	#processSendWaiters(): void {
-		// If buffer has space and there are waiting senders, move them to buffer
-		while (this.#count < this.#capacity && this.#sendWaiters.length > 0) {
-			const waiter = this.#sendWaiters.shift()!;
-			if (waiter.isActive && !waiter.isActive()) {
-				continue;
-			}
-			const buf = this.#buffer!;
-			buf[this.#tail] = waiter.value;
-			this.#tail = (this.#tail + 1) % this.#capacity;
-			this.#count++;
-			waiter.resolve();
-		}
+	/** Adds value to the buffer, which has room for it. */
+	#push(value: T): void {
+		this.#buffer[(this.#head + this.#length) % this.#capacity] = value;
+		this.#length++;
 	}
 
 	/**
 	 * Get current buffer length
 	 */
 	get length(): number {
-		return this.#count;
+		return this.#length;
 	}
 
 	/**
@@ -317,28 +259,13 @@ export class Channel<T> implements AsyncIterable<T> {
 	get closed(): boolean {
 		return this.#closed;
 	}
-
-	/**
-	 * Check if data is available for reading (used by select)
-	 */
-	hasData(): boolean {
-		return this.#count > 0 || this.#sendWaiters.length > 0;
-	}
-
-	/**
-	 * Check if data can be sent immediately (used by select)
-	 */
-	canSend(): boolean {
-		return this.#receiveWaiters.length > 0 ||
-			(this.#capacity > 0 && this.#count < this.#capacity);
-	}
 }
 
 /**
  * SendChan represents the send-only side of a Channel.
  */
 export interface SendChan<T> {
-	send(value: T, options?: { signal?: AbortSignal; isActive?: () => boolean }): Promise<void>;
+	send(value: T, options?: { signal?: AbortSignal }): Promise<void>;
 	trySend(value: T): boolean;
 	close(): void;
 	readonly capacity: number;
@@ -350,9 +277,7 @@ export interface SendChan<T> {
  * ReceiveChan represents the receive-only side of a Channel.
  */
 export interface ReceiveChan<T> extends AsyncIterable<T> {
-	receive(
-		options?: { signal?: AbortSignal; isActive?: () => boolean },
-	): Promise<[T, true] | [undefined, false]>;
+	receive(options?: { signal?: AbortSignal }): Promise<[T, true] | [undefined, false]>;
 	tryReceive(): [T, true] | [undefined, false];
 	readonly capacity: number;
 	readonly length: number;
@@ -360,7 +285,7 @@ export interface ReceiveChan<T> extends AsyncIterable<T> {
 }
 
 /**
- * Select cases for channel operations
+ * A case of select() that receives from a channel.
  */
 export interface ReceiveCase<T = any> {
 	/** Channel to receive from */
@@ -369,19 +294,29 @@ export interface ReceiveCase<T = any> {
 	action: (value: T | undefined, ok: boolean) => void;
 }
 
+/**
+ * A case of select() that sends a value to a channel.
+ */
 export interface SendCase<T = any> {
-	/** Channel and value to send */
+	/** Channel to send to */
 	channel: Channel<T>;
+	/** Value to send */
 	value: T;
 	/** Action to execute when this case is selected */
 	action: () => void;
 }
 
+/**
+ * The case of select() that runs when no other is ready.
+ */
 export interface DefaultCase {
 	/** Default action when no other cases are ready */
 	default: () => void;
 }
 
+/**
+ * A case of select().
+ */
 export type SelectCase<T = any> = ReceiveCase<T> | SendCase<T> | DefaultCase;
 
 /**
@@ -390,6 +325,9 @@ export type SelectCase<T = any> = ReceiveCase<T> | SendCase<T> | DefaultCase;
  * If multiple cases are ready, one is chosen randomly.
  * If a default case is provided and no other cases are ready, it executes the default action.
  *
+ * As in Go, receiving from a closed channel is always ready, and choosing to
+ * send on one is an error, with which select rejects.
+ *
  * @param cases Array of select cases (receive, send, or default)
  */
 export async function select<T = any>(cases: SelectCase<T>[]): Promise<void> {
@@ -397,109 +335,61 @@ export async function select<T = any>(cases: SelectCase<T>[]): Promise<void> {
 		throw new Error("select: no cases provided");
 	}
 
-	const receiveCases: ReceiveCase<T>[] = [];
-	const sendCases: SendCase<T>[] = [];
+	const operations: (ReceiveCase<T> | SendCase<T>)[] = [];
 	let defaultCase: DefaultCase | undefined;
-
 	for (const case_ of cases) {
-		if ("default" in case_) {
-			if (defaultCase) throw new Error("select: multiple default cases not allowed");
-			defaultCase = case_;
-		} else if ("value" in case_) {
-			sendCases.push(case_ as SendCase<T>);
+		if (!("default" in case_)) {
+			operations.push(case_);
+		} else if (defaultCase) {
+			throw new Error("select: multiple default cases not allowed");
 		} else {
-			receiveCases.push(case_ as ReceiveCase<T>);
+			defaultCase = case_;
 		}
 	}
 
-	// 1. Find a ready operation, choosing uniformly at random among ALL ready
-	//    cases via reservoir sampling (k=1). This is O(n), allocation-free, and
-	//    uniformly fair -- replacing `.sort(() => Math.random() - 0.5)`, which
-	//    was neither uniform (comparator-based "shuffles" are biased: earlier
-	//    elements are systematically favored) nor cheap (O(n log n) comparator
-	//    calls plus an array allocation on every select). Readiness is probed
-	//    with the side-effect-free hasData()/canSend(); the single chosen op is
-	//    then performed.
-	let chosenKind: "recv" | "send" | undefined;
-	let chosenRecv: ReceiveCase<T> | undefined;
-	let chosenSend: SendCase<T> | undefined;
-	let ready = 0;
-	for (const op of receiveCases) {
-		if (op.channel.hasData()) {
-			ready++;
-			if (Math.random() * ready < 1) {
-				chosenKind = "recv";
-				chosenRecv = op;
-			}
+	const ready = operations.filter((op) =>
+		"value" in op ? canSend(op.channel) : canReceive(op.channel)
+	);
+	const chosen = ready[Math.floor(Math.random() * ready.length)];
+	if (chosen) {
+		if (!("value" in chosen)) {
+			const [value, ok] = chosen.channel.tryReceive();
+			chosen.action(value, ok);
+		} else if (chosen.channel.trySend(chosen.value)) {
+			chosen.action();
+		} else {
+			throw new Error("Channel: send on closed channel");
 		}
-	}
-	for (const op of sendCases) {
-		if (op.channel.canSend()) {
-			ready++;
-			if (Math.random() * ready < 1) {
-				chosenKind = "send";
-				chosenSend = op;
-			}
-		}
-	}
-	if (chosenKind === "recv" && chosenRecv) {
-		const [val, ok] = chosenRecv.channel.tryReceive();
-		if (ok || chosenRecv.channel.closed) {
-			chosenRecv.action(val, ok);
-			return;
-		}
-		// Stale readiness (e.g. a sendWaiter deactivated by a concurrent select);
-		// fall through to the default / blocking path.
-	} else if (chosenKind === "send" && chosenSend) {
-		if (chosenSend.channel.trySend(chosenSend.value)) {
-			chosenSend.action();
-			return;
-		}
-		// Stale readiness; fall through.
+		return;
 	}
 
-	// 2. If no operation is ready and we have a default case, execute it
 	if (defaultCase) {
 		defaultCase.default();
 		return;
 	}
 
-	// 3. Otherwise, wait for the first operation to become ready
-	let done = false;
-	const controller = new AbortController();
-	const signal = controller.signal;
-	const isActive = () => !done;
-
-	const promises: Promise<void>[] = [];
-
-	for (const op of receiveCases) {
-		promises.push(
-			op.channel.receive({ signal, isActive }).then(([val, ok]) => {
-				if (done) return;
-				done = true;
-				controller.abort();
-				op.action(val, ok);
-			}).catch(() => {
-				// Ignore abort errors
-			}),
-		);
-	}
-
-	for (const op of sendCases) {
-		promises.push(
-			op.channel.send(op.value, { signal, isActive }).then(() => {
-				if (done) return;
-				done = true;
-				controller.abort();
-				op.action();
-			}).catch(() => {
-				// Ignore abort errors
-			}),
-		);
-	}
-
-	await Promise.race(promises);
-	await Promise.allSettled(promises);
+	const act = await new Promise<() => void>((resolve, reject) => {
+		// The first operation served takes the others out of their queues at
+		// once, so that no value goes to a case that is not chosen.
+		const leaves: (() => void)[] = [];
+		const leaveAll = () => leaves.forEach((leave) => leave());
+		for (const op of operations) {
+			if ("value" in op) {
+				const settle = (error?: Error) => {
+					leaveAll();
+					if (error) reject(error);
+					else resolve(() => op.action());
+				};
+				leaves.push(awaitReceiver(op.channel, { value: op.value, settle }));
+			} else {
+				leaves.push(awaitValue(op.channel, ([value, ok]) => {
+					leaveAll();
+					resolve(() => op.action(value, ok));
+				}));
+			}
+		}
+	});
+	act();
 }
 
 /**
